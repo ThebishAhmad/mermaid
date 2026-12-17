@@ -188,7 +188,12 @@ export function layoutBlock(model: BlockModel, ctx: BlockLayoutContext): BlockLa
   for (let i = 0; i < items.length; i++) {
     const b = placedBlock(items[i]!, padding, pads);
     blocks[i] = b;
-    if (b.shape !== 'space' && !indexById.has(b.id)) indexById.set(b.id, i);
+    if (b.shape === 'space') continue;
+    const prev = indexById.get(b.id);
+    // Edges name the first block of an id (#5588), not the first drawn: a later
+    // mention's AST id carries `@2`, `@3`, … (`@` is escaped inside ids).
+    if (prev === undefined || (blocks[prev]!.ast.includes('@') && !b.ast.includes('@')))
+      indexById.set(b.id, i);
   }
   const placed = edgesOf(model.edges, blocks, indexById, (e) => measure(e, base, 0, 'edge'));
   const edges = clearTags(placed, blocks, () => arrowheads(ctx.theme), indexById);
@@ -440,12 +445,23 @@ function placedBlock(item: Item, padding: number, pads: Pads): BlockNodeLayout {
   return result;
 }
 
-/** Each drawn block by id (the first, as edges name it): built once per layout. */
+/** Each drawn block by id: the block of the id's first mention, as edges name it (#5588). A later
+ * mention's AST id carries `@2`, `@3`, … (the first is `block:<id>`), so a re-opened composite
+ * cannot put a duplicate before the first block in drawing order. */
 export function blockIndex(
   blocks: readonly BlockNodeLayout[]
 ): ReadonlyMap<string, BlockNodeLayout> {
   const byId = new Map<string, BlockNodeLayout>();
-  for (const b of blocks) if (b.shape !== 'space' && !byId.has(b.id)) byId.set(b.id, b);
+  for (const b of blocks) {
+    if (b.shape === 'space') continue;
+    const prev = byId.get(b.id);
+    if (!prev) {
+      byId.set(b.id, b);
+      continue;
+    }
+    // `@` is escaped inside ids, so it only marks a later mention's AST id.
+    if (prev.ast.includes('@') && !b.ast.includes('@')) byId.set(b.id, b);
+  }
   return byId;
 }
 
