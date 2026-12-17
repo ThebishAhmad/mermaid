@@ -68,6 +68,12 @@ export class ModelBuilder {
   /** The top-level blocks. */
   readonly top: OpenBlock[] = [];
   private readonly byId = new Map<string, OpenBlock>();
+  /**
+   * The blocks placed in each level, by the level's child list (#5588): a placement looks
+   * here first, so a repeat in the same composite merges into the block placed there,
+   * while a placement in another composite is a distinct block.
+   */
+  private readonly byParent = new Map<OpenBlock[], Map<string, OpenBlock>>();
   /** Classes named for ids not declared yet (D442). */
   private readonly pendingClasses = new Map<string, string[]>();
   private readonly classDefs = new Map<
@@ -122,13 +128,29 @@ export class ModelBuilder {
     this.merge(existing, type, label, input.markdown);
   }
 
-  /** Create a new block from its first mention. */
+  /**
+   * The block of `id` placed in the level `into`, if any (#5588): a placement looks here
+   * first, so a repeat in the same composite merges into the block placed there, while a
+   * placement in another composite is a distinct block. References (edge ends, `class`,
+   * `style`, a composite re-opened by id) still name the first block of that id, as do the
+   * edges, which resolve to the first block by id.
+   */
+  placedIn(id: string, into: OpenBlock[]): OpenBlock | undefined {
+    return this.byParent.get(into)?.get(id);
+  }
+
+  /**
+   * Create a new block from a mention. With `global` false it is a placement duplicate
+   * (#5588): placed in its composite, but not the id's global block, so references to
+   * the id still find the first one.
+   */
   createMention(
     ast: string,
     type: BlockType,
     input: BlockInput,
     span: number | undefined,
-    into: OpenBlock[]
+    into: OpenBlock[],
+    global = true
   ): OpenBlock {
     const label = input.label === undefined || input.label === '' ? input.name : input.label;
     const block: OpenBlock = {
@@ -143,7 +165,7 @@ export class ModelBuilder {
     };
     if (input.directions) block.directions = trimDirections(input.directions);
     if (input.markdown) block.markdown = true;
-    return this.register(block, into, input.start, input.end);
+    return this.register(block, into, input.start, input.end, global);
   }
 
   /** Make an existing block a composite (D442); children append to the ones it has. */
@@ -173,7 +195,7 @@ export class ModelBuilder {
     };
     if (input.directions) block.directions = trimDirections(input.directions);
     if (input.markdown) block.markdown = true;
-    return this.register(block, into, input.start, input.end);
+    return this.register(block, into, input.start, input.end, global);
   }
 
   /** An anonymous `block … end` with a generated id. */
@@ -247,10 +269,24 @@ export class ModelBuilder {
     return pending;
   }
 
-  /** Insert a new block into its parent list and `byId`, and check `maxNodes`. */
-  private register(block: OpenBlock, into: OpenBlock[], start: number, end: number): OpenBlock {
+  /**
+   * Insert a new block into its parent list and check `maxNodes`. The first block of an
+   * id is the one references name (`byId`); a placement duplicate (#5588, `global`
+   * false) is placed in its composite but is not that id's global block. Every block is
+   * also recorded under its parent list, for {@link placedIn}.
+   */
+  private register(
+    block: OpenBlock,
+    into: OpenBlock[],
+    start: number,
+    end: number,
+    global = true
+  ): OpenBlock {
     into.push(block);
-    this.byId.set(block.id, block);
+    if (global) this.byId.set(block.id, block);
+    let siblings = this.byParent.get(into);
+    if (!siblings) this.byParent.set(into, (siblings = new Map<string, OpenBlock>()));
+    siblings.set(block.id, block);
     if (++this.nodes > this.limits.maxNodes) {
       checkLimit(this.st.diagnostics, 'maxNodes', this.nodes, this.limits.maxNodes, 'blocks', {
         start,
