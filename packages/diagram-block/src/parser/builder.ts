@@ -195,7 +195,7 @@ export class ModelBuilder {
     };
     if (input.directions) block.directions = trimDirections(input.directions);
     if (input.markdown) block.markdown = true;
-    return this.register(block, into, input.start, input.end, global);
+    return this.register(block, into, input.start, input.end);
   }
 
   /** An anonymous `block … end` with a generated id. */
