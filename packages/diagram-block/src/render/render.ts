@@ -71,7 +71,7 @@ export function renderBlock(
   openRoot(scene);
   w.open('g', { class: 'block' });
   for (const b of layout.blocks) {
-const block = byAst.get(b.ast);
+    const block = byAst.get(b.ast);
     if (block) drawNode(scene, b, block);
   }
   if (paint.edge) {
