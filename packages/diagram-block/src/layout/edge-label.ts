@@ -630,8 +630,12 @@ function sweepBounds(room: Rect, s: Point, t: Point): SweepBox {
 function buildIdIndex(blocks: readonly BlockNodeLayout[]): Map<string, number> {
   const map = new Map<string, number>();
   for (let i = 0; i < blocks.length; i++) {
-    const id = blocks[i]!.id;
-    if (!map.has(id)) map.set(id, i);
+    const b = blocks[i]!;
+    const prev = map.get(b.id);
+    // Edges name the first block of an id (#5588), not the first drawn: a later
+    // mention's AST id carries `@2`, `@3`, … (`@` is escaped inside ids).
+    if (prev === undefined || (blocks[prev]!.ast.includes('@') && !b.ast.includes('@')))
+      map.set(b.id, i);
   }
   return map;
 }
