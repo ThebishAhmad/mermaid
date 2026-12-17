@@ -515,7 +515,14 @@ class BlockParser extends BlockParserBase {
       spanValue === undefined
         ? undefined
         : this.builder.span(spanValue, chain.spanStart, chain.spanEnd);
-    this.mention(first, frame, links === undefined ? width : undefined, spanValue);
+    // A chain of one is a placement; a chain with links only references its blocks (#5588).
+    this.mention(
+      first,
+      frame,
+      links === undefined ? width : undefined,
+      spanValue,
+      links === undefined
+    );
     if (links !== undefined) this.links(first, links, frame);
   }
 
@@ -546,16 +553,29 @@ class BlockParser extends BlockParserBase {
     parts: NodeParts,
     frame: Frame,
     span: number | undefined,
-    written: number | undefined
+    written: number | undefined,
+    placement = false
   ): void {
     const { name } = parts;
     const existing = this.builder.get(name);
     const type = shapeType(parts.typeStr);
+    // A placement in the same composite merges into the block placed there; a placement
+    // in another composite is a distinct block there (#5588), unless the first block is a
+    // composite, which a later placement merges into. An edge end (not a placement)
+    // always names the first block of the id.
+    const sameParent = placement ? this.builder.placedIn(name, frame.into) : undefined;
+    const distinct =
+      placement && !sameParent && existing !== undefined && existing.type !== 'composite';
+    const target = sameParent ?? (distinct ? undefined : existing);
     if (this.lean) {
-      if (existing) this.builder.mergeMention(existing, type, parts);
+      // Count every repeat mention, as the full parse does, so a distinct block's AST
+      // id (`@2`, `@3`, …) matches the full parse's.
+      const repeatAst =
+        existing && this.astIds ? this.nextBlockMention(name, existing.ast) : undefined;
+      if (target) this.builder.mergeMention(target, type, parts);
       else {
-        const ast = this.astIds ? `block:${esc(name)}` : NO_AST_ID;
-        this.builder.createMention(ast, type, parts, span, frame.into);
+        const ast = !this.astIds ? NO_AST_ID : (repeatAst ?? `block:${esc(name)}`);
+        this.builder.createMention(ast, type, parts, span, frame.into, !existing);
       }
       return;
     }
@@ -572,8 +592,8 @@ class BlockParser extends BlockParserBase {
     if (written !== undefined) node.span = written;
     if (parts.directions) node.directions = parts.directions;
     frame.ast.push(node);
-    if (existing) this.builder.mergeMention(existing, type, parts);
-    else this.builder.createMention(id, type, parts, span, frame.into);
+    if (target) this.builder.mergeMention(target, type, parts);
+    else this.builder.createMention(id, type, parts, span, frame.into, !existing);
   }
 
   /** An edge from `start` to `end`: its AST node and the model's edge (one count for both). */
@@ -768,6 +788,15 @@ class BlockParser extends BlockParserBase {
     }
   }
 
+  /**
+   * Where token `j` ends, or `fallback` when `j` holds no text: a rest token after a
+   * removed span (a directive) maps its empty range past the span, so the statement
+   * would end at the directive's end instead of its last character.
+   */
+  private endOf(j: number, fallback: number): number {
+    return this.raw(j).trim() === '' ? fallback : this.tightEnd(j);
+  }
+
   /** `classDef CLASSDEF_ID CLASSDEF_STYLEOPTS`: v12 `addStyleClass`. */
   private classDef(): void {
     const start = this.next();
@@ -788,7 +817,7 @@ class BlockParser extends BlockParserBase {
     const nameRange = BlockParser.rangeIn(this.sourceOf(idTok, idText), at, name.length);
     const { id, n } = this.nextClassDefId(name);
     this.st.symbol(name, 'class', nameRange, n === 1 ? 'def' : 'ref');
-    const range = { start: this.starts[start] ?? 0, end: this.ends[cssTok] ?? 0 };
+    const range = { start: this.starts[start] ?? 0, end: this.endOf(cssTok, this.tightEnd(idTok)) };
     this.topFrame.ast.push({ id, type: 'ClassDef', range, name, nameRange, css });
     this.builder.classDef(name, css);
   }
@@ -830,7 +859,10 @@ class BlockParser extends BlockParserBase {
       return;
     }
     const targets = this.targets(idsTok);
-    const range = { start: this.starts[start] ?? 0, end: this.ends[nameTok] ?? 0 };
+    const range = {
+      start: this.starts[start] ?? 0,
+      end: this.endOf(nameTok, this.tightEnd(idsTok)),
+    };
     const id = this.st.ids.statement('class');
     this.topFrame.ast.push({ id, type: 'Class', range, targets, className });
     for (const t of targets) this.st.symbol(t.name, 'block', t.range, 'ref');
@@ -852,7 +884,10 @@ class BlockParser extends BlockParserBase {
     const styles = this.raw(dataTok).trim();
     const targets = this.targets(idsTok);
     if (!this.lean) {
-      const range = { start: this.starts[start] ?? 0, end: this.ends[dataTok] ?? 0 };
+      const range = {
+        start: this.starts[start] ?? 0,
+        end: this.endOf(dataTok, this.tightEnd(idsTok)),
+      };
       const id = this.st.ids.statement('style');
       this.topFrame.ast.push({ id, type: 'Style', range, targets, styles });
       for (const t of targets) this.st.symbol(t.name, 'block', t.range, 'ref');
